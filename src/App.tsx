@@ -1,0 +1,382 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Layers,
+  RefreshCw,
+  Plus,
+  PackageOpen,
+} from 'lucide-react';
+import { AppItem, AppSettings } from './types';
+import { StorageService } from './services/storage';
+import { TauriBridge } from './services/tauriBridge';
+import { GitHubApiService } from './services/githubApi';
+import { Navbar } from './components/Navbar';
+import { AppCard } from './components/AppCard';
+import { AddAppModal } from './components/AddAppModal';
+import { AppDetailModal } from './components/AppDetailModal';
+import { SettingsModal } from './components/SettingsModal';
+
+export const App: React.FC = () => {
+  const [apps, setApps] = useState<AppItem[]>([]);
+  const [settings, setSettings] = useState<AppSettings>(StorageService.getSettings());
+
+  // Search & Filter state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+
+  // Modals state
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [prefilledUrl, setPrefilledUrl] = useState('');
+  const [isReinstallMode, setIsReinstallMode] = useState(false);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [activeDetailApp, setActiveDetailApp] = useState<AppItem | null>(null);
+
+  // Batch checking updates
+  const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
+
+  // Load apps on mount
+  useEffect(() => {
+    setApps(StorageService.getApps());
+  }, []);
+
+  // Compute all available unique tags
+  const availableTags = useMemo(() => {
+    const set = new Set<string>();
+    apps.forEach((app) => {
+      (app.aiSummary?.tags || []).forEach((t) => set.add(t));
+      (app.customTags || []).forEach((t) => set.add(t));
+    });
+    return Array.from(set).slice(0, 15);
+  }, [apps]);
+
+  // Filtered apps based on search & active tag
+  const filteredApps = useMemo(() => {
+    return apps.filter((app) => {
+      // 1. Tag filter
+      if (selectedTag) {
+        const hasAiTag = (app.aiSummary?.tags || []).includes(selectedTag);
+        const hasCustomTag = (app.customTags || []).includes(selectedTag);
+        if (!hasAiTag && !hasCustomTag) return false;
+      }
+
+      // 2. Search query filter
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase().trim();
+        const inName = app.name.toLowerCase().includes(q);
+        const inRepo = `${app.owner}/${app.repo}`.toLowerCase().includes(q);
+        const inSummary = (app.aiSummary?.oneSentence || '').toLowerCase().includes(q);
+        const inFeatures = (app.aiSummary?.coreFeatures || []).some((f) =>
+          f.toLowerCase().includes(q)
+        );
+        const inTags = (app.aiSummary?.tags || []).some((t) => t.toLowerCase().includes(q));
+        const inNotes = (app.userNotes || '').toLowerCase().includes(q);
+
+        return inName || inRepo || inSummary || inFeatures || inTags || inNotes;
+      }
+
+      return true;
+    });
+  }, [apps, selectedTag, searchQuery]);
+
+  // Actions
+  const handleLaunch = async (app: AppItem) => {
+    if (!app.executablePath && !app.installPath) {
+      if (app.repoUrl) {
+        window.open(app.repoUrl, '_blank');
+      }
+      return;
+    }
+
+    const res = await TauriBridge.launchApp(app.executablePath, app.installPath, app.id);
+    if (!res.success) {
+      if (res.notInstalled) {
+        const shouldRedownload = window.confirm(
+          `未在本地找到可执行文件：\n${app.executablePath || '未配置'}\n\n可能原因：该应用在之前的演示模式下未实际下载，或安装包解压目录变动。\n\n是否立即重新自动下载并安装？`
+        );
+        if (shouldRedownload) {
+          setPrefilledUrl(app.repoUrl);
+          setIsAddModalOpen(true);
+        }
+      } else {
+        alert(`启动失败: ${res.error || '未找到可执行文件，请检查文件是否存在'}`);
+      }
+      return;
+    }
+
+    // Update last launched and auto-repaired path if any
+    let updated = { ...app, lastLaunchedAt: Date.now() };
+    if (res.repairedExecutablePath && res.repairedExecutablePath !== app.executablePath) {
+      updated.executablePath = res.repairedExecutablePath;
+    }
+    StorageService.addOrUpdateApp(updated);
+    setApps(StorageService.getApps());
+  };
+
+  const handleOpenDir = async (app: AppItem) => {
+    if (!app.installPath) {
+      alert('该工具为仅收录画像模式，未在本地建立安装目录。');
+      return;
+    }
+    const res = await TauriBridge.openDirectory(app.installPath);
+    if (!res.success) {
+      alert(`无法打开目录: ${res.error || '目录可能已被移动或删除'}`);
+    }
+  };
+
+  const handleReinstall = (app: AppItem) => {
+    setPrefilledUrl(app.repoUrl);
+    setIsReinstallMode(true);
+    setIsAddModalOpen(true);
+  };
+
+  const handleUninstall = async (app: AppItem) => {
+    const isBookmarked = app.isBookmarkedOnly || !app.installPath;
+    const confirmMsg = isBookmarked
+      ? `确定要从知识库中移除 "${app.name}" 的画像记录吗？`
+      : `确定要完全卸载 "${app.name}" 吗？\n这将安全删除目录：\n${app.installPath}`;
+
+    const ok = window.confirm(confirmMsg);
+    if (!ok) return;
+
+    if (app.installPath) {
+      await TauriBridge.uninstallApp(app.installPath, app.executablePath);
+    }
+    StorageService.removeApp(app.id);
+    setApps(StorageService.getApps());
+  };
+
+  const handleCheckUpdate = async (app: AppItem) => {
+    try {
+      const inspected = await GitHubApiService.inspectRepo(
+        app.owner,
+        app.repo,
+        settings.githubToken
+      );
+      if (inspected.latestRelease) {
+        const latestTag = inspected.latestRelease.tag_name;
+        const hasUpdate = latestTag !== app.installedVersion;
+        const updated = {
+          ...app,
+          latestVersion: latestTag,
+          hasUpdate,
+        };
+        StorageService.addOrUpdateApp(updated);
+        setApps(StorageService.getApps());
+
+        if (hasUpdate) {
+          alert(`发现新版本 ${latestTag}！（当前安装版本: ${app.installedVersion}）`);
+        } else {
+          alert(`"${app.name}" 已经是最新版本 (${app.installedVersion})。`);
+        }
+      }
+    } catch (e: any) {
+      alert(`检查更新失败: ${e.message}`);
+    }
+  };
+
+  // Batch check updates for all apps
+  const handleCheckAllUpdates = async () => {
+    if (apps.length === 0) return;
+    setIsCheckingUpdates(true);
+
+    try {
+      for (const app of apps) {
+        try {
+          const inspected = await GitHubApiService.inspectRepo(
+            app.owner,
+            app.repo,
+            settings.githubToken
+          );
+          if (inspected.latestRelease) {
+            const latestTag = inspected.latestRelease.tag_name;
+            const hasUpdate = latestTag !== app.installedVersion;
+            StorageService.addOrUpdateApp({
+              ...app,
+              latestVersion: latestTag,
+              hasUpdate,
+            });
+          }
+        } catch (e) {
+          console.warn(`Check update failed for ${app.name}:`, e);
+        }
+      }
+      setApps(StorageService.getApps());
+    } finally {
+      setIsCheckingUpdates(false);
+    }
+  };
+
+  const handleAppInstalled = (newApp: AppItem) => {
+    StorageService.addOrUpdateApp(newApp);
+    setApps(StorageService.getApps());
+  };
+
+  const handleUpdateNotes = (appId: string, notes: string, customTags: string[]) => {
+    const app = apps.find((a) => a.id === appId);
+    if (app) {
+      const updated: AppItem = { ...app, userNotes: notes, customTags };
+      StorageService.addOrUpdateApp(updated);
+      setApps(StorageService.getApps());
+      setActiveDetailApp(updated);
+    }
+  };
+
+  const handleSaveSettings = (newSettings: AppSettings) => {
+    StorageService.saveSettings(newSettings);
+    setSettings(newSettings);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 flex flex-col">
+      {/* Top Navigation */}
+      <Navbar
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        selectedTag={selectedTag}
+        onSelectTag={setSelectedTag}
+        availableTags={availableTags}
+        totalApps={apps.length}
+        onOpenAddModal={() => {
+          setPrefilledUrl('');
+          setIsReinstallMode(false);
+          setIsAddModalOpen(true);
+        }}
+        onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+      />
+
+      {/* Main Content Area */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {/* Sub-header info bar */}
+        <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center gap-2">
+            <Layers className="w-4 h-4 text-brand-400" />
+            <h1 className="text-sm font-semibold text-slate-200">已安装工具资产清单</h1>
+            <span className="text-xs text-slate-500 font-mono">({filteredApps.length} / {apps.length})</span>
+          </div>
+
+          {apps.length > 0 && (
+            <button
+              onClick={handleCheckAllUpdates}
+              disabled={isCheckingUpdates}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-xs text-slate-300 transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdates ? 'animate-spin text-brand-400' : ''}`} />
+              <span>{isCheckingUpdates ? '正在全量检测更新...' : '检测全部更新'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Empty State */}
+        {apps.length === 0 ? (
+          <div className="py-16 flex flex-col items-center justify-center text-center max-w-md mx-auto">
+            <div className="w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-500 mb-4 shadow-inner">
+              <PackageOpen className="w-8 h-8 text-brand-400" />
+            </div>
+            <h2 className="text-lg font-bold text-slate-100 mb-2">暂无已管理的开源工具</h2>
+            <p className="text-xs text-slate-400 mb-6 leading-relaxed">
+              输入任意 GitHub 仓库链接，系统将自动匹配 Windows 安装包，并调用 AI 生成该工具的核心功能知识画像。
+            </p>
+            <button
+              onClick={() => setIsAddModalOpen(true)}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-500 text-white font-medium text-sm transition-all shadow-lg shadow-brand-600/30"
+            >
+              <Plus className="w-4 h-4" />
+              <span>立即导入第一个工具</span>
+            </button>
+
+            {/* Recommended starter tools */}
+            <div className="mt-10 p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 text-left w-full">
+              <span className="text-xs font-semibold text-slate-300 block mb-2.5">
+                🔥 试试粘贴以下热门开源工具地址：
+              </span>
+              <div className="space-y-1.5 text-xs text-slate-400 font-mono">
+                <div
+                  onClick={() => {
+                    setPrefilledUrl('https://github.com/rustdesk/rustdesk');
+                    setIsAddModalOpen(true);
+                  }}
+                  className="p-1.5 rounded hover:bg-slate-800 cursor-pointer flex items-center justify-between text-brand-400"
+                >
+                  <span>rustdesk/rustdesk</span>
+                  <span className="text-[11px] text-slate-500">开源远程桌面</span>
+                </div>
+                <div
+                  onClick={() => {
+                    setPrefilledUrl('https://github.com/notepad-plus-plus/notepad-plus-plus');
+                    setIsAddModalOpen(true);
+                  }}
+                  className="p-1.5 rounded hover:bg-slate-800 cursor-pointer flex items-center justify-between text-brand-400"
+                >
+                  <span>notepad-plus-plus/notepad-plus-plus</span>
+                  <span className="text-[11px] text-slate-500">经典文本编辑器</span>
+                </div>
+                <div
+                  onClick={() => {
+                    setPrefilledUrl('https://github.com/ShareX/ShareX');
+                    setIsAddModalOpen(true);
+                  }}
+                  className="p-1.5 rounded hover:bg-slate-800 cursor-pointer flex items-center justify-between text-brand-400"
+                >
+                  <span>ShareX/ShareX</span>
+                  <span className="text-[11px] text-slate-500">全能截图录屏</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : filteredApps.length === 0 ? (
+          /* Search Empty State */
+          <div className="py-16 text-center text-xs text-slate-500">
+            没有找到匹配 "{searchQuery}" 的工具。试试调整搜索关键词或清空筛选条件。
+          </div>
+        ) : (
+          /* Apps Grid */
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {filteredApps.map((app) => (
+              <AppCard
+                key={app.id}
+                app={app}
+                onLaunch={handleLaunch}
+                onOpenDir={handleOpenDir}
+                onShowDetail={setActiveDetailApp}
+                onCheckUpdate={handleCheckUpdate}
+                onReinstall={handleReinstall}
+                onUninstall={handleUninstall}
+                onSelectTag={(tag) => setSelectedTag(tag)}
+              />
+            ))}
+          </div>
+        )}
+      </main>
+
+      {/* Modals */}
+      <AddAppModal
+        isOpen={isAddModalOpen}
+        onClose={() => {
+          setIsAddModalOpen(false);
+          setPrefilledUrl('');
+          setIsReinstallMode(false);
+        }}
+        settings={settings}
+        onAppInstalled={handleAppInstalled}
+        initialUrl={prefilledUrl}
+        isReinstall={isReinstallMode}
+      />
+
+      <AppDetailModal
+        app={activeDetailApp}
+        isOpen={!!activeDetailApp}
+        onClose={() => setActiveDetailApp(null)}
+        onLaunch={handleLaunch}
+        onOpenDir={handleOpenDir}
+        onReinstall={handleReinstall}
+        onUpdateAppNotes={handleUpdateNotes}
+      />
+
+      <SettingsModal
+        isOpen={isSettingsModalOpen}
+        onClose={() => setIsSettingsModalOpen(false)}
+        settings={settings}
+        onSaveSettings={handleSaveSettings}
+      />
+    </div>
+  );
+};
