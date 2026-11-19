@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, Plus, Settings, Sparkles, Filter, X } from 'lucide-react';
+import { Search, Plus, Settings, Sparkles, Filter, X, Share2 } from 'lucide-react';
 
 interface NavbarProps {
   searchQuery: string;
@@ -10,6 +10,7 @@ interface NavbarProps {
   totalApps: number;
   onOpenAddModal: () => void;
   onOpenSettingsModal: () => void;
+  onOpenBackupModal: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -21,6 +22,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   totalApps,
   onOpenAddModal,
   onOpenSettingsModal,
+  onOpenBackupModal,
 }) => {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/80 backdrop-blur-md">
@@ -68,6 +70,15 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Action Buttons */}
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              onClick={onOpenBackupModal}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-slate-300 hover:text-white bg-slate-900 border border-slate-800 hover:bg-slate-800 transition-colors text-xs font-medium"
+              title="多机同步与清单备份迁移 (从机器A导出，在机器B导入并批量安装)"
+            >
+              <Share2 className="w-4 h-4 text-brand-400" />
+              <span className="hidden sm:inline">同步迁移</span>
+            </button>
+
             <button
               onClick={onOpenAddModal}
               className="flex items-center gap-2 px-3.5 py-2 rounded-lg bg-brand-600 hover:bg-brand-500 text-white font-medium text-sm transition-all shadow-md shadow-brand-600/25 active:scale-95"

@@ -32,9 +32,16 @@ export interface AppItem {
   aiSummary: AISummary;
   userNotes?: string;
   customTags?: string[];
-  status: 'installed' | 'bookmarked' | 'installing' | 'updating' | 'error';
+  status: 'installed' | 'bookmarked' | 'pending_install' | 'installing' | 'updating' | 'error';
   isBookmarkedOnly?: boolean;
   errorMessage?: string;
+}
+
+export interface ExportManifest {
+  version: string;
+  exportedAt: number;
+  appCount: number;
+  apps: AppItem[];
 }
 
 export interface GitHubAsset {

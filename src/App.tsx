@@ -4,6 +4,7 @@ import {
   RefreshCw,
   Plus,
   PackageOpen,
+  HardDriveDownload,
 } from 'lucide-react';
 import { AppItem, AppSettings } from './types';
 import { StorageService } from './services/storage';
@@ -14,6 +15,8 @@ import { AppCard } from './components/AppCard';
 import { AddAppModal } from './components/AddAppModal';
 import { AppDetailModal } from './components/AppDetailModal';
 import { SettingsModal } from './components/SettingsModal';
+import { BackupModal } from './components/BackupModal';
+import { BatchInstallModal } from './components/BatchInstallModal';
 
 export const App: React.FC = () => {
   const [apps, setApps] = useState<AppItem[]>([]);
@@ -28,6 +31,8 @@ export const App: React.FC = () => {
   const [prefilledUrl, setPrefilledUrl] = useState('');
   const [isReinstallMode, setIsReinstallMode] = useState(false);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+  const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [isBatchInstallModalOpen, setIsBatchInstallModalOpen] = useState(false);
   const [activeDetailApp, setActiveDetailApp] = useState<AppItem | null>(null);
 
   // Batch checking updates
@@ -76,6 +81,11 @@ export const App: React.FC = () => {
       return true;
     });
   }, [apps, selectedTag, searchQuery]);
+
+  // Pending apps to download (imported from Machine A manifest)
+  const pendingApps = useMemo(() => {
+    return apps.filter((a) => a.status === 'pending_install');
+  }, [apps]);
 
   // Actions
   const handleLaunch = async (app: AppItem) => {
@@ -241,10 +251,42 @@ export const App: React.FC = () => {
           setIsAddModalOpen(true);
         }}
         onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
+        onOpenBackupModal={() => setIsBackupModalOpen(true)}
       />
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {/* Pending Apps Banner (Multi-device imported apps ready to download) */}
+        {pendingApps.length > 0 && (
+          <div className="mb-6 p-4 rounded-xl bg-gradient-to-r from-emerald-950/40 via-slate-900 to-slate-950 border border-emerald-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-lg animate-fade-in">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 shrink-0">
+                <HardDriveDownload className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-white text-sm">
+                    已从清单导入 {pendingApps.length} 款待安装工具
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-mono">
+                    机器 B 待就绪
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  已收录其 AI 功能知识画像与配置。点击右侧按钮即可一键批量从 GitHub 下载并安装至本机。
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={() => setIsBatchInstallModalOpen(true)}
+              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-medium text-xs flex items-center justify-center gap-1.5 shadow-md shadow-emerald-600/20 active:scale-95 transition-all shrink-0"
+            >
+              <HardDriveDownload className="w-4 h-4" />
+              <span>一键批量下载安装 ({pendingApps.length})</span>
+            </button>
+          </div>
+        )}
         {/* Sub-header info bar */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-2">
@@ -376,6 +418,29 @@ export const App: React.FC = () => {
         onClose={() => setIsSettingsModalOpen(false)}
         settings={settings}
         onSaveSettings={handleSaveSettings}
+      />
+
+      <BackupModal
+        isOpen={isBackupModalOpen}
+        onClose={() => setIsBackupModalOpen(false)}
+        apps={apps}
+        settings={settings}
+        onImportComplete={(imported, newCount) => {
+          setApps(StorageService.getApps());
+        }}
+        onStartBatchInstall={() => {
+          setIsBatchInstallModalOpen(true);
+        }}
+      />
+
+      <BatchInstallModal
+        isOpen={isBatchInstallModalOpen}
+        onClose={() => setIsBatchInstallModalOpen(false)}
+        pendingApps={pendingApps}
+        settings={settings}
+        onAllCompleted={() => {
+          setApps(StorageService.getApps());
+        }}
       />
     </div>
   );

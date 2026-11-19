@@ -1,5 +1,5 @@
 import React from 'react';
-import { Play, FolderOpen, Info, RefreshCw, Trash2, Tag, Compass, Sparkles, ExternalLink, Bookmark, RotateCcw } from 'lucide-react';
+import { Play, FolderOpen, Info, RefreshCw, Trash2, Tag, Compass, Sparkles, ExternalLink, Bookmark, RotateCcw, Download } from 'lucide-react';
 import { AppItem } from '../types';
 
 interface AppCardProps {
@@ -42,7 +42,8 @@ export const AppCard: React.FC<AppCardProps> = ({
   };
 
   const initial = (app.name || app.repo || 'A').slice(0, 2).toUpperCase();
-  const isBookmarkedOnly = app.isBookmarkedOnly || !app.executablePath;
+  const isPending = app.status === 'pending_install';
+  const isBookmarkedOnly = app.isBookmarkedOnly || (!app.executablePath && !isPending);
 
   return (
     <div className="group relative bg-slate-900/90 border border-slate-800 hover:border-slate-700 hover:bg-slate-900 rounded-xl p-5 transition-all duration-200 flex flex-col justify-between shadow-lg hover:shadow-xl">
@@ -62,13 +63,19 @@ export const AppCard: React.FC<AppCardProps> = ({
                 <h3 className="font-semibold text-slate-100 text-base group-hover:text-brand-400 transition-colors line-clamp-1">
                   {app.name}
                 </h3>
-                {app.hasUpdate && (
+                {isPending && (
+                  <span className="flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 animate-pulse">
+                    <Download className="w-3 h-3" />
+                    待安装
+                  </span>
+                )}
+                {app.hasUpdate && !isPending && (
                   <span className="flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 animate-pulse">
                     <Sparkles className="w-3 h-3" />
                     有更新
                   </span>
                 )}
-                {isBookmarkedOnly && (
+                {isBookmarkedOnly && !isPending && (
                   <span className="flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
                     <Bookmark className="w-3 h-3" />
                     已收录
@@ -128,8 +135,17 @@ export const AppCard: React.FC<AppCardProps> = ({
 
       {/* Bottom Action Footer */}
       <div className="mt-5 pt-3.5 border-t border-slate-800/80 flex items-center justify-between gap-2">
-        {/* Primary Action: Launch or Visit GitHub */}
-        {!isBookmarkedOnly ? (
+        {/* Primary Action: Launch, Install Pending, or Visit GitHub */}
+        {isPending ? (
+          <button
+            onClick={() => onReinstall(app)}
+            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-98 text-white font-medium text-xs shadow-sm transition-all"
+            title="立即在此机器下载并安装该工具"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>立即安装此工具</span>
+          </button>
+        ) : !isBookmarkedOnly ? (
           <button
             onClick={() => onLaunch(app)}
             className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-brand-600 hover:bg-brand-500 active:scale-98 text-white font-medium text-xs shadow-sm transition-all"
