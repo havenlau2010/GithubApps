@@ -20,11 +20,15 @@ export interface ActionResult {
 }
 
 export interface ProgressInfo {
-  stage: 'downloading' | 'installing' | 'completed' | 'error';
+  stage: 'connecting' | 'downloading' | 'installing' | 'completed' | 'error';
   percent: number;
   text: string;
   loadedBytes?: number;
   totalBytes?: number;
+  speedBytesPerSec?: number;
+  etaSeconds?: number;
+  extractedFiles?: number;
+  totalFiles?: number;
 }
 
 export class TauriBridge {
@@ -74,23 +78,35 @@ export class TauriBridge {
     onProgress: (info: ProgressInfo) => void
   ): Promise<InstallResult> {
     if (this.isTauri()) {
-      onProgress({ stage: 'downloading', percent: 15, text: '正在下载安装包资产...' });
-      const timer = setInterval(() => {
-        onProgress({ stage: 'installing', percent: 65, text: '正在解压并部署到指定目录...' });
-      }, 1200);
+      onProgress({ stage: 'connecting', percent: 2, text: '正在初始化下载通道...' });
 
       try {
-        const res = await this.invoke<InstallResult>('install_app', {
+        const { Channel, invoke } = await import('@tauri-apps/api/core');
+        const onEvent = new Channel<ProgressInfo>();
+        onEvent.onmessage = (msg) => {
+          onProgress({
+            stage: msg.stage || 'downloading',
+            percent: msg.percent ?? 0,
+            text: msg.text || '',
+            loadedBytes: msg.loadedBytes,
+            totalBytes: msg.totalBytes,
+            speedBytesPerSec: msg.speedBytesPerSec,
+            etaSeconds: msg.etaSeconds,
+            extractedFiles: msg.extractedFiles,
+            totalFiles: msg.totalFiles,
+          });
+        };
+
+        const res = await invoke<InstallResult>('install_app', {
           appId,
           downloadUrl,
           assetName,
           targetDir,
+          onEvent,
         });
-        clearInterval(timer);
-        onProgress({ stage: 'completed', percent: 100, text: '安装完成！' });
+        onProgress({ stage: 'completed', percent: 100, text: '安装完成！主程序已就绪。' });
         return res;
       } catch (e: any) {
-        clearInterval(timer);
         return {
           success: false,
           installPath: '',
@@ -121,6 +137,10 @@ export class TauriBridge {
               text: data.text,
               loadedBytes: data.loadedBytes,
               totalBytes: data.totalBytes,
+              speedBytesPerSec: data.speedBytesPerSec,
+              etaSeconds: data.etaSeconds,
+              extractedFiles: data.extractedFiles,
+              totalFiles: data.totalFiles,
             });
           } else if (data.type === 'done') {
             es.close();
@@ -128,6 +148,8 @@ export class TauriBridge {
               stage: 'completed',
               percent: 100,
               text: data.text || '安装完成！',
+              loadedBytes: data.loadedBytes,
+              totalBytes: data.totalBytes,
             });
             resolve({
               success: true,
@@ -167,11 +189,13 @@ export class TauriBridge {
   ): Promise<InstallResult> {
     if (this.isTauri()) {
       try {
-        return await this.invoke<InstallResult>('install_app', {
+        const { Channel, invoke } = await import('@tauri-apps/api/core');
+        return await invoke<InstallResult>('install_app', {
           appId,
           downloadUrl,
           assetName,
           targetDir,
+          onEvent: new Channel<ProgressInfo>(),
         });
       } catch (e: any) {
         return {

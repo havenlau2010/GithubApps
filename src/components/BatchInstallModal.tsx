@@ -13,6 +13,7 @@ import { AppItem, AppSettings } from '../types';
 import { GitHubApiService } from '../services/githubApi';
 import { TauriBridge, ProgressInfo } from '../services/tauriBridge';
 import { StorageService } from '../services/storage';
+import { InstallProgressCard } from './InstallProgressCard';
 
 interface BatchInstallModalProps {
   isOpen: boolean;
@@ -251,17 +252,8 @@ export const BatchInstallModal: React.FC<BatchInstallModalProps> = ({
 
               {/* Progress Detail if Running */}
               {item.status === 'running' && item.progress && (
-                <div className="mt-3 space-y-1.5 pt-2 border-t border-slate-800/80">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-300 truncate max-w-sm">{item.progress.text}</span>
-                    <span className="font-mono text-brand-400 font-bold">{item.progress.percent}%</span>
-                  </div>
-                  <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                    <div
-                      className="bg-brand-500 h-full rounded-full transition-all duration-200"
-                      style={{ width: `${item.progress.percent}%` }}
-                    />
-                  </div>
+                <div className="mt-3">
+                  <InstallProgressCard progress={item.progress} compact />
                 </div>
               )}
             </div>

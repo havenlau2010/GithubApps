@@ -85,7 +85,46 @@ async function downloadFile(url: string, destPath: string): Promise<void> {
 }
 
 /**
- * Extract Zip on Windows using tar.exe or PowerShell
+ * Extract Zip on Windows asynchronously with periodic heartbeat callback
+ */
+function runProcessAsync(cmd: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(cmd, args, { stdio: "ignore" });
+    proc.on("error", reject);
+    proc.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`${cmd} exited with code ${code}`));
+    });
+  });
+}
+
+async function extractZipAsync(
+  zipPath: string,
+  destDir: string,
+  onHeartbeat?: (elapsedSec: number) => void
+): Promise<void> {
+  const start = Date.now();
+  const timer = setInterval(() => {
+    onHeartbeat?.(Math.floor((Date.now() - start) / 1000));
+  }, 400);
+
+  try {
+    try {
+      await runProcessAsync("tar.exe", ["-xf", zipPath, "-C", destDir]);
+    } catch {
+      await runProcessAsync("powershell.exe", [
+        "-NoProfile",
+        "-Command",
+        `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
+      ]);
+    }
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+/**
+ * Extract Zip synchronously (used by non-streaming fallback endpoint)
  */
 function extractZip(zipPath: string, destDir: string): void {
   try {
@@ -144,9 +183,9 @@ function windowsBridgePlugin() {
 
               send({
                 type: "progress",
-                stage: "downloading",
-                percent: 5,
-                text: `准备连接 GitHub 服务器下载 ${assetName}...`,
+                stage: "connecting",
+                percent: 2,
+                text: `正在连接 GitHub 服务器下载 ${assetName}...`,
               });
 
               fs.mkdirSync(targetDir, { recursive: true });
@@ -166,61 +205,117 @@ function windowsBridgePlugin() {
 
               const totalBytes = Number(resp.headers.get("content-length")) || 0;
               const reader = (resp.body as any)?.getReader ? (resp.body as any).getReader() : null;
-              const chunks: Uint8Array[] = [];
               let loadedBytes = 0;
 
-              if (reader) {
-                let lastSend = Date.now();
-                while (true) {
-                  const { done, value } = await reader.read();
-                  if (done) break;
-                  if (value) {
-                    chunks.push(value);
-                    loadedBytes += value.length;
-                    const now = Date.now();
-                    if (now - lastSend > 100 || loadedBytes === totalBytes) {
-                      lastSend = now;
-                      const pct =
-                        totalBytes > 0
-                          ? Math.min(70, Math.round((loadedBytes / totalBytes) * 70))
-                          : Math.min(65, Math.round(loadedBytes / (1024 * 500)));
-                      const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
-                      const totalMb = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(1) : "?";
+              send({
+                type: "progress",
+                stage: "downloading",
+                percent: 5,
+                loadedBytes: 0,
+                totalBytes,
+                speedBytesPerSec: 0,
+                text: `开始下载 ${assetName}...`,
+              });
 
-                      send({
-                        type: "progress",
-                        stage: "downloading",
-                        percent: Math.max(5, pct),
-                        loadedBytes,
-                        totalBytes,
-                        text: `正在下载安装包 (${loadedMb} MB / ${totalMb} MB)...`,
-                      });
+              if (reader) {
+                const fileStream = fs.createWriteStream(downloadedFilePath);
+                let lastSend = Date.now();
+                let windowBytes = 0;
+                let emaSpeed = 0;
+
+                try {
+                  while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    if (value) {
+                      const buf = Buffer.from(value);
+                      if (!fileStream.write(buf)) {
+                        await new Promise<void>((resolve) => fileStream.once("drain", resolve));
+                      }
+                      loadedBytes += value.length;
+                      windowBytes += value.length;
+
+                      const now = Date.now();
+                      const elapsedSec = (now - lastSend) / 1000;
+                      if (elapsedSec >= 0.12 || (totalBytes > 0 && loadedBytes >= totalBytes)) {
+                        if (elapsedSec > 0) {
+                          const instantSpeed = windowBytes / elapsedSec;
+                          emaSpeed = emaSpeed <= 0 ? instantSpeed : 0.35 * instantSpeed + 0.65 * emaSpeed;
+                        }
+                        windowBytes = 0;
+                        lastSend = now;
+
+                        const pct =
+                          totalBytes > 0
+                            ? Math.min(75, Math.max(5, Math.round(5 + (loadedBytes / totalBytes) * 70)))
+                            : Math.min(70, Math.round(5 + 65 * (1 - 1 / (1 + loadedBytes / (20 * 1024 * 1024)))));
+
+                        const etaSeconds =
+                          totalBytes > 0 && emaSpeed > 1
+                            ? Math.ceil(Math.max(0, totalBytes - loadedBytes) / emaSpeed)
+                            : undefined;
+
+                        const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
+                        const totalMb = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(1) : "";
+
+                        send({
+                          type: "progress",
+                          stage: "downloading",
+                          percent: pct,
+                          loadedBytes,
+                          totalBytes,
+                          speedBytesPerSec: emaSpeed,
+                          etaSeconds,
+                          text: totalMb
+                            ? `正在下载 ${assetName} (${loadedMb} MB / ${totalMb} MB)`
+                            : `正在下载 ${assetName} (${loadedMb} MB)`,
+                        });
+                      }
                     }
                   }
+                } finally {
+                  await new Promise<void>((resolve, reject) => {
+                    fileStream.on("error", reject);
+                    fileStream.end(() => resolve());
+                  });
                 }
-                fs.writeFileSync(downloadedFilePath, Buffer.concat(chunks));
               } else {
                 const arrayBuffer = await resp.arrayBuffer();
+                loadedBytes = arrayBuffer.byteLength;
                 fs.writeFileSync(downloadedFilePath, Buffer.from(arrayBuffer));
               }
 
               send({
                 type: "progress",
                 stage: "installing",
-                percent: 75,
-                text: "下载完成，正在解压安装包至指定目录...",
+                percent: 76,
+                loadedBytes,
+                totalBytes,
+                text: "下载完成，正在准备解压与部署...",
               });
 
-              // Extract if zip
+              // Extract if zip asynchronously with heartbeat updates
               if (assetName.toLowerCase().endsWith(".zip")) {
                 send({
                   type: "progress",
                   stage: "installing",
-                  percent: 85,
+                  percent: 78,
+                  loadedBytes,
+                  totalBytes,
                   text: "正在释放压缩包内容...",
                 });
                 try {
-                  extractZip(downloadedFilePath, targetDir);
+                  await extractZipAsync(downloadedFilePath, targetDir, (elapsedSec) => {
+                    const simulatedPct = Math.min(93, 78 + Math.floor(elapsedSec * 1.5));
+                    send({
+                      type: "progress",
+                      stage: "installing",
+                      percent: simulatedPct,
+                      loadedBytes,
+                      totalBytes,
+                      text: `正在释放压缩包内容 (已耗时 ${elapsedSec} 秒)...`,
+                    });
+                  });
                 } catch (unzipErr: any) {
                   console.warn("Unzip warning:", unzipErr);
                 }
@@ -229,7 +324,9 @@ function windowsBridgePlugin() {
               send({
                 type: "progress",
                 stage: "installing",
-                percent: 95,
+                percent: 96,
+                loadedBytes,
+                totalBytes,
                 text: "正在智能识别主可执行文件 (.exe)...",
               });
 

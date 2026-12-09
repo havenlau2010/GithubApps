@@ -5,13 +5,19 @@ import {
   Plus,
   PackageOpen,
   HardDriveDownload,
+  LayoutGrid,
+  List,
+  FolderKanban,
 } from 'lucide-react';
-import { AppItem, AppSettings } from './types';
+import { AppItem, AppSettings, ResourceCategory } from './types';
 import { StorageService } from './services/storage';
 import { TauriBridge } from './services/tauriBridge';
 import { GitHubApiService } from './services/githubApi';
+import { RESOURCE_CATEGORIES, resolveAppCategory } from './constants/categories';
+import { CategoryIcon } from './components/CategoryBadge';
 import { Navbar } from './components/Navbar';
 import { AppCard } from './components/AppCard';
+import { AppListItem } from './components/AppListItem';
 import { AddAppModal } from './components/AddAppModal';
 import { AppDetailModal } from './components/AppDetailModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -21,10 +27,17 @@ import { BatchInstallModal } from './components/BatchInstallModal';
 export const App: React.FC = () => {
   const [apps, setApps] = useState<AppItem[]>([]);
   const [settings, setSettings] = useState<AppSettings>(StorageService.getSettings());
+  const [viewMode, setViewMode] = useState<'card' | 'list'>(StorageService.getViewMode());
+
+  const handleToggleViewMode = (mode: 'card' | 'list') => {
+    setViewMode(mode);
+    StorageService.saveViewMode(mode);
+  };
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<ResourceCategory | 'all'>('all');
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -53,9 +66,30 @@ export const App: React.FC = () => {
     return Array.from(set).slice(0, 15);
   }, [apps]);
 
-  // Filtered apps based on search & active tag
+  // Count items per category
+  const categoryCounts = useMemo(() => {
+    const counts: Record<ResourceCategory, number> = {
+      program: 0,
+      article: 0,
+      book: 0,
+      collection: 0,
+      other: 0,
+    };
+    apps.forEach((app) => {
+      const cat = resolveAppCategory(app);
+      counts[cat] = (counts[cat] || 0) + 1;
+    });
+    return counts;
+  }, [apps]);
+
+  // Filtered apps based on category, search & active tag
   const filteredApps = useMemo(() => {
     return apps.filter((app) => {
+      // 0. Category filter
+      if (selectedCategory !== 'all') {
+        if (resolveAppCategory(app) !== selectedCategory) return false;
+      }
+
       // 1. Tag filter
       if (selectedTag) {
         const hasAiTag = (app.aiSummary?.tags || []).includes(selectedTag);
@@ -72,7 +106,9 @@ export const App: React.FC = () => {
         const inFeatures = (app.aiSummary?.coreFeatures || []).some((f) =>
           f.toLowerCase().includes(q)
         );
-        const inTags = (app.aiSummary?.tags || []).some((t) => t.toLowerCase().includes(q));
+        const inTags = [...(app.aiSummary?.tags || []), ...(app.customTags || [])].some((t) =>
+          t.toLowerCase().includes(q)
+        );
         const inNotes = (app.userNotes || '').toLowerCase().includes(q);
 
         return inName || inRepo || inSummary || inFeatures || inTags || inNotes;
@@ -80,7 +116,7 @@ export const App: React.FC = () => {
 
       return true;
     });
-  }, [apps, selectedTag, searchQuery]);
+  }, [apps, selectedCategory, selectedTag, searchQuery]);
 
   // Pending apps to download (imported from Machine A manifest)
   const pendingApps = useMemo(() => {
@@ -220,10 +256,20 @@ export const App: React.FC = () => {
     setApps(StorageService.getApps());
   };
 
-  const handleUpdateNotes = (appId: string, notes: string, customTags: string[]) => {
+  const handleUpdateNotes = (
+    appId: string,
+    notes: string,
+    customTags: string[],
+    category?: ResourceCategory
+  ) => {
     const app = apps.find((a) => a.id === appId);
     if (app) {
-      const updated: AppItem = { ...app, userNotes: notes, customTags };
+      const updated: AppItem = {
+        ...app,
+        userNotes: notes,
+        customTags,
+        category: category || app.category,
+      };
       StorageService.addOrUpdateApp(updated);
       setApps(StorageService.getApps());
       setActiveDetailApp(updated);
@@ -287,24 +333,99 @@ export const App: React.FC = () => {
             </button>
           </div>
         )}
+        {/* Category Filter Tabs */}
+        {apps.length > 0 && (
+          <div className="mb-5 flex flex-wrap items-center gap-2 pb-4 border-b border-slate-800/80">
+            <div className="flex items-center gap-1.5 text-xs text-slate-400 mr-1 shrink-0">
+              <FolderKanban className="w-3.5 h-3.5 text-brand-400" />
+              <span>资源分类:</span>
+            </div>
+
+            <button
+              onClick={() => setSelectedCategory('all')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all border ${
+                selectedCategory === 'all'
+                  ? 'bg-brand-600 text-white border-brand-500 shadow-sm shadow-brand-600/25'
+                  : 'bg-slate-900/90 text-slate-400 border-slate-800 hover:text-slate-200 hover:border-slate-700'
+              }`}
+            >
+              <span>全部</span>
+              <span className="font-mono text-[11px] opacity-80">({apps.length})</span>
+            </button>
+
+            {RESOURCE_CATEGORIES.map((cat) => {
+              const count = categoryCounts[cat.id] || 0;
+              const active = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  onClick={() => setSelectedCategory(active ? 'all' : cat.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium transition-all border ${
+                    active
+                      ? cat.activeTabClass + ' border-transparent'
+                      : count > 0
+                      ? 'bg-slate-900/90 text-slate-300 border-slate-800 hover:border-slate-700 hover:text-white'
+                      : 'bg-slate-900/40 text-slate-500 border-slate-800/60 hover:text-slate-300 hover:border-slate-700/80'
+                  }`}
+                  title={cat.description}
+                >
+                  <CategoryIcon category={cat.id} className="w-3.5 h-3.5" />
+                  <span>{cat.label}</span>
+                  <span className="font-mono text-[11px] opacity-75">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Sub-header info bar */}
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div className="flex items-center gap-2">
             <Layers className="w-4 h-4 text-brand-400" />
-            <h1 className="text-sm font-semibold text-slate-200">已安装工具资产清单</h1>
+            <h1 className="text-sm font-semibold text-slate-200">GitHub 资产与知识库清单</h1>
             <span className="text-xs text-slate-500 font-mono">({filteredApps.length} / {apps.length})</span>
           </div>
 
-          {apps.length > 0 && (
-            <button
-              onClick={handleCheckAllUpdates}
-              disabled={isCheckingUpdates}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-xs text-slate-300 transition-colors"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdates ? 'animate-spin text-brand-400' : ''}`} />
-              <span>{isCheckingUpdates ? '正在全量检测更新...' : '检测全部更新'}</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2.5">
+            {/* View Mode Switcher (Card / List) */}
+            <div className="flex items-center p-0.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400">
+              <button
+                onClick={() => handleToggleViewMode('card')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
+                  viewMode === 'card'
+                    ? 'bg-slate-800 text-brand-400 shadow-sm'
+                    : 'hover:text-slate-200'
+                }`}
+                title="卡片网格模式"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">卡片</span>
+              </button>
+              <button
+                onClick={() => handleToggleViewMode('list')}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-all ${
+                  viewMode === 'list'
+                    ? 'bg-slate-800 text-brand-400 shadow-sm'
+                    : 'hover:text-slate-200'
+                }`}
+                title="紧凑列表模式"
+              >
+                <List className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">列表</span>
+              </button>
+            </div>
+
+            {apps.length > 0 && (
+              <button
+                onClick={handleCheckAllUpdates}
+                disabled={isCheckingUpdates}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:bg-slate-800 text-xs text-slate-300 transition-colors"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isCheckingUpdates ? 'animate-spin text-brand-400' : ''}`} />
+                <span>{isCheckingUpdates ? '正在全量检测更新...' : '检测全部更新'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Empty State */}
@@ -365,12 +486,24 @@ export const App: React.FC = () => {
             </div>
           </div>
         ) : filteredApps.length === 0 ? (
-          /* Search Empty State */
-          <div className="py-16 text-center text-xs text-slate-500">
-            没有找到匹配 "{searchQuery}" 的工具。试试调整搜索关键词或清空筛选条件。
+          /* Search / Filter Empty State */
+          <div className="py-16 text-center space-y-3">
+            <p className="text-xs text-slate-400">
+              当前筛选条件下暂无匹配项目{searchQuery ? `（关键词: "${searchQuery}"）` : ''}。
+            </p>
+            <button
+              onClick={() => {
+                setSelectedCategory('all');
+                setSelectedTag(null);
+                setSearchQuery('');
+              }}
+              className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 transition-colors"
+            >
+              清空全部筛选条件
+            </button>
           </div>
-        ) : (
-          /* Apps Grid */
+        ) : viewMode === 'card' ? (
+          /* Apps Grid (Card Mode) */
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {filteredApps.map((app) => (
               <AppCard
@@ -383,6 +516,25 @@ export const App: React.FC = () => {
                 onReinstall={handleReinstall}
                 onUninstall={handleUninstall}
                 onSelectTag={(tag) => setSelectedTag(tag)}
+                onSelectCategory={(cat) => setSelectedCategory(cat)}
+              />
+            ))}
+          </div>
+        ) : (
+          /* Apps List (List Mode) */
+          <div className="space-y-3">
+            {filteredApps.map((app) => (
+              <AppListItem
+                key={app.id}
+                app={app}
+                onLaunch={handleLaunch}
+                onOpenDir={handleOpenDir}
+                onShowDetail={setActiveDetailApp}
+                onCheckUpdate={handleCheckUpdate}
+                onReinstall={handleReinstall}
+                onUninstall={handleUninstall}
+                onSelectTag={(tag) => setSelectedTag(tag)}
+                onSelectCategory={(cat) => setSelectedCategory(cat)}
               />
             ))}
           </div>

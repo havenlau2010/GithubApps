@@ -17,7 +17,10 @@ import {
 import { GitHubApiService } from '../services/githubApi';
 import { AISummarizerService } from '../services/aiSummarizer';
 import { TauriBridge, ProgressInfo } from '../services/tauriBridge';
-import { AppItem, AppSettings, GitHubAsset, RepoInspectionResult, AISummary } from '../types';
+import { AppItem, AppSettings, GitHubAsset, RepoInspectionResult, AISummary, ResourceCategory } from '../types';
+import { RESOURCE_CATEGORIES, inferCategoryFromRepo, isValidCategory } from '../constants/categories';
+import { CategoryIcon } from './CategoryBadge';
+import { InstallProgressCard } from './InstallProgressCard';
 
 interface AddAppModalProps {
   isOpen: boolean;
@@ -53,6 +56,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
   const [inspected, setInspected] = useState<RepoInspectionResult | null>(null);
   const [aiSummary, setAiSummary] = useState<AISummary | null>(null);
   const [selectedAsset, setSelectedAsset] = useState<GitHubAsset | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<ResourceCategory>('program');
   const [customInstallDir, setCustomInstallDir] = useState('');
 
   // Reset internal states every time the modal is opened
@@ -64,6 +68,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
       setInspected(null);
       setAiSummary(null);
       setSelectedAsset(null);
+      setSelectedCategory('program');
       setCustomInstallDir('');
       setInstallProgress(null);
       setParseProgress({ percent: 0, text: '' });
@@ -84,6 +89,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
     setInspected(null);
     setAiSummary(null);
     setSelectedAsset(null);
+    setSelectedCategory('program');
     setCustomInstallDir('');
     setInstallProgress(null);
     setParseProgress({ percent: 0, text: '' });
@@ -140,14 +146,21 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
       setLoadingPhase('analyzing');
       setParseProgress({ percent: 75, text: '正在读取项目 README 并请求 AI 提炼功能画像...' });
 
+      const hasAssets = result.allAssets.length > 0;
       const summary = await AISummarizerService.summarize(
         result.name,
         result.description,
         result.topics,
         result.readmeSnippet,
-        settings
+        settings,
+        hasAssets
       );
       setAiSummary(summary);
+      setSelectedCategory(
+        isValidCategory(summary.category)
+          ? summary.category
+          : inferCategoryFromRepo(result.name, result.description, result.topics, hasAssets, result.readmeSnippet)
+      );
       setParseProgress({ percent: 100, text: '仓库解析与功能画像生成完成！' });
       setLoadingPhase('idle');
     } catch (err: any) {
@@ -169,7 +182,8 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
       name: inspected.name,
       repoUrl: `https://github.com/${inspected.owner}/${inspected.repo}`,
       description: inspected.description,
-      installedVersion: inspected.latestRelease?.tag_name || '仅收录/源码',
+      category: selectedCategory,
+      installedVersion: inspected.latestRelease?.tag_name || '仅收录/仓库',
       latestVersion: inspected.latestRelease?.tag_name,
       hasUpdate: false,
       installedAt: Date.now(),
@@ -178,7 +192,13 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
       assetName: '未下载安装包 (已收录画像)',
       aiSummary:
         aiSummary ||
-        AISummarizerService.generateFallback(inspected.name, inspected.description, inspected.topics),
+        AISummarizerService.generateFallback(
+          inspected.name,
+          inspected.description,
+          inspected.topics,
+          false,
+          inspected.readmeSnippet
+        ),
       status: 'bookmarked',
       isBookmarkedOnly: true,
     };
@@ -194,9 +214,9 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
     setLoadingPhase('installing');
     setErrorMsg(null);
     setInstallProgress({
-      stage: 'downloading',
-      percent: 5,
-      text: '准备开始下载...',
+      stage: 'connecting',
+      percent: 2,
+      text: '正在准备下载通道...',
     });
 
     const appId = `${inspected.owner}_${inspected.repo}`;
@@ -225,6 +245,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
         name: inspected.name,
         repoUrl: `https://github.com/${inspected.owner}/${inspected.repo}`,
         description: inspected.description,
+        category: selectedCategory,
         installedVersion: inspected.latestRelease?.tag_name || 'latest',
         latestVersion: inspected.latestRelease?.tag_name,
         hasUpdate: false,
@@ -234,7 +255,13 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
         assetName: selectedAsset.name,
         aiSummary:
           aiSummary ||
-          AISummarizerService.generateFallback(inspected.name, inspected.description, inspected.topics),
+          AISummarizerService.generateFallback(
+            inspected.name,
+            inspected.description,
+            inspected.topics,
+            true,
+            inspected.readmeSnippet
+          ),
         status: 'installed',
         isBookmarkedOnly: false,
       };
@@ -403,33 +430,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
 
           {/* Installing & Downloading Progress Bar (Shown while installing) */}
           {loadingPhase === 'installing' && installProgress && (
-            <div className="p-4 rounded-xl bg-slate-950 border border-brand-500/30 space-y-3 animate-fade-in shadow-inner">
-              <div className="flex items-center justify-between text-xs">
-                <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 border-2 border-brand-400 border-t-transparent rounded-full animate-spin shrink-0" />
-                  <span className="font-medium text-slate-200">{installProgress.text}</span>
-                </div>
-                <span className="font-mono text-brand-400 font-bold">{installProgress.percent}%</span>
-              </div>
-              <div className="w-full bg-slate-800 h-2.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-gradient-to-r from-brand-500 via-indigo-500 to-emerald-400 h-full rounded-full transition-all duration-200 shadow-md shadow-brand-500/40"
-                  style={{ width: `${installProgress.percent}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
-                <span>
-                  {installProgress.stage === 'downloading'
-                    ? '阶段 1/2: 正在下载远程安装包资产'
-                    : '阶段 2/2: 正在解压并智能识别主程序'}
-                </span>
-                {installProgress.totalBytes ? (
-                  <span className="font-mono text-slate-300">
-                    {(installProgress.loadedBytes! / (1024 * 1024)).toFixed(1)} MB / {(installProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB
-                  </span>
-                ) : null}
-              </div>
-            </div>
+            <InstallProgressCard progress={installProgress} />
           )}
 
           {/* Error Banner */}
@@ -518,6 +519,37 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                 ) : null}
               </div>
 
+              {/* Resource Category Selector */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-slate-300">
+                    资源分类 (已智能识别，可手动微调)
+                  </label>
+                  <span className="text-[11px] text-slate-500">用于首页分类筛选</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {RESOURCE_CATEGORIES.map((cat) => {
+                    const active = selectedCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-all ${
+                          active
+                            ? cat.activeTabClass + ' border-transparent'
+                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                        }`}
+                        title={cat.description}
+                      >
+                        <CategoryIcon category={cat.id} className="w-3.5 h-3.5" />
+                        <span>{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Release Asset Selector or No Asset Notice */}
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1.5">
@@ -566,7 +598,7 @@ export const AddAppModal: React.FC<AddAppModalProps> = ({
                     <div>
                       <p className="font-semibold text-slate-200">该项目未检索到可下载的预编译安装包</p>
                       <p className="mt-0.5 text-slate-400">
-                        可能为纯源码、命令行工具或脚本。您依然可以直接保存其功能知识画像与备忘记录，以便日后检索查阅！
+                        可能为收藏文章、电子书籍、Awesome 聚合列表、纯源码或脚本。您依然可以选择对应分类并保存其知识画像，以便日后按分类筛选查阅！
                       </p>
                     </div>
                   </div>

@@ -1,17 +1,24 @@
+export type ResourceCategory = 'program' | 'article' | 'book' | 'collection' | 'other';
+
 export interface AISummary {
   oneSentence: string;
   coreFeatures: string[];
   useCases: string;
   tags: string[];
+  category?: ResourceCategory;
   generatedBy: 'gemini' | 'openai' | 'ollama' | 'fallback';
 }
 
 export interface InstallProgressInfo {
-  stage: 'idle' | 'downloading' | 'installing' | 'completed' | 'error';
+  stage: 'idle' | 'connecting' | 'downloading' | 'installing' | 'completed' | 'error';
   percent: number;
   text: string;
   loadedBytes?: number;
   totalBytes?: number;
+  speedBytesPerSec?: number;
+  etaSeconds?: number;
+  extractedFiles?: number;
+  totalFiles?: number;
 }
 
 export interface AppItem {
@@ -21,6 +28,7 @@ export interface AppItem {
   name: string;
   repoUrl: string;
   description: string;
+  category?: ResourceCategory;
   installedVersion: string;
   latestVersion?: string;
   hasUpdate?: boolean;

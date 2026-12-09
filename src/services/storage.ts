@@ -3,6 +3,7 @@ import { AppItem, AppSettings, ExportManifest } from '../types';
 const STORAGE_KEYS = {
   APPS: 'gitapp_hub_installed_apps',
   SETTINGS: 'gitapp_hub_settings',
+  VIEW_MODE: 'gitapp_hub_view_mode',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -36,6 +37,26 @@ export class StorageService {
       localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(settings));
     } catch (e) {
       console.error('Failed to save settings to storage:', e);
+    }
+  }
+
+  static getViewMode(): 'card' | 'list' {
+    try {
+      const mode = localStorage.getItem(STORAGE_KEYS.VIEW_MODE);
+      if (mode === 'card' || mode === 'list') {
+        return mode;
+      }
+    } catch (e) {
+      console.error('Failed to load view mode from storage:', e);
+    }
+    return 'card';
+  }
+
+  static saveViewMode(mode: 'card' | 'list'): void {
+    try {
+      localStorage.setItem(STORAGE_KEYS.VIEW_MODE, mode);
+    } catch (e) {
+      console.error('Failed to save view mode to storage:', e);
     }
   }
 

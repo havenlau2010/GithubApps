@@ -1,6 +1,8 @@
 import React from 'react';
 import { Play, FolderOpen, Info, RefreshCw, Trash2, Tag, Compass, Sparkles, ExternalLink, Bookmark, RotateCcw, Download } from 'lucide-react';
-import { AppItem } from '../types';
+import { AppItem, ResourceCategory } from '../types';
+import { resolveAppCategory } from '../constants/categories';
+import { CategoryBadge } from './CategoryBadge';
 
 interface AppCardProps {
   app: AppItem;
@@ -11,6 +13,7 @@ interface AppCardProps {
   onReinstall: (app: AppItem) => void;
   onUninstall: (app: AppItem) => void;
   onSelectTag: (tag: string) => void;
+  onSelectCategory?: (category: ResourceCategory) => void;
 }
 
 export const AppCard: React.FC<AppCardProps> = ({
@@ -22,6 +25,7 @@ export const AppCard: React.FC<AppCardProps> = ({
   onReinstall,
   onUninstall,
   onSelectTag,
+  onSelectCategory,
 }) => {
   // Generate stable gradient from name
   const getGradient = (str: string) => {
@@ -44,6 +48,7 @@ export const AppCard: React.FC<AppCardProps> = ({
   const initial = (app.name || app.repo || 'A').slice(0, 2).toUpperCase();
   const isPending = app.status === 'pending_install';
   const isBookmarkedOnly = app.isBookmarkedOnly || (!app.executablePath && !isPending);
+  const category = resolveAppCategory(app);
 
   return (
     <div className="group relative bg-slate-900/90 border border-slate-800 hover:border-slate-700 hover:bg-slate-900 rounded-xl p-5 transition-all duration-200 flex flex-col justify-between shadow-lg hover:shadow-xl">
@@ -59,10 +64,11 @@ export const AppCard: React.FC<AppCardProps> = ({
               {initial}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="font-semibold text-slate-100 text-base group-hover:text-brand-400 transition-colors line-clamp-1">
                   {app.name}
                 </h3>
+                <CategoryBadge category={category} onClick={onSelectCategory} compact />
                 {isPending && (
                   <span className="flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/20 animate-pulse">
                     <Download className="w-3 h-3" />
@@ -75,7 +81,7 @@ export const AppCard: React.FC<AppCardProps> = ({
                     有更新
                   </span>
                 )}
-                {isBookmarkedOnly && !isPending && (
+                {isBookmarkedOnly && !isPending && category === 'program' && (
                   <span className="flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
                     <Bookmark className="w-3 h-3" />
                     已收录

@@ -102,7 +102,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <div className="flex items-center gap-2 py-2.5 overflow-x-auto scrollbar-none text-xs border-t border-slate-900">
             <div className="flex items-center gap-1 text-slate-400 shrink-0 mr-1">
               <Filter className="w-3.5 h-3.5" />
-              <span>分类筛选:</span>
+              <span>标签筛选:</span>
             </div>
             <button
               onClick={() => onSelectTag(null)}

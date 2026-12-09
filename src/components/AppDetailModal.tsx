@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Play,
@@ -13,8 +13,10 @@ import {
   Bookmark,
   RotateCcw,
 } from 'lucide-react';
-import { AppItem } from '../types';
+import { AppItem, ResourceCategory } from '../types';
 import { TauriBridge } from '../services/tauriBridge';
+import { RESOURCE_CATEGORIES, resolveAppCategory } from '../constants/categories';
+import { CategoryBadge, CategoryIcon } from './CategoryBadge';
 
 interface AppDetailModalProps {
   app: AppItem | null;
@@ -23,7 +25,7 @@ interface AppDetailModalProps {
   onLaunch: (app: AppItem) => void;
   onOpenDir: (app: AppItem) => void;
   onReinstall: (app: AppItem) => void;
-  onUpdateAppNotes: (appId: string, notes: string, customTags: string[]) => void;
+  onUpdateAppNotes: (appId: string, notes: string, customTags: string[], category: ResourceCategory) => void;
 }
 
 export const AppDetailModal: React.FC<AppDetailModalProps> = ({
@@ -35,19 +37,31 @@ export const AppDetailModal: React.FC<AppDetailModalProps> = ({
   onReinstall,
   onUpdateAppNotes,
 }) => {
-  if (!isOpen || !app) return null;
-
-  const [notes, setNotes] = useState(app.userNotes || '');
-  const [customTagsInput, setCustomTagsInput] = useState((app.customTags || []).join(', '));
+  const [notes, setNotes] = useState(app?.userNotes || '');
+  const [customTagsInput, setCustomTagsInput] = useState((app?.customTags || []).join(', '));
+  const [selectedCategory, setSelectedCategory] = useState<ResourceCategory>(
+    app ? resolveAppCategory(app) : 'program'
+  );
   const [isSaved, setIsSaved] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
+
+  useEffect(() => {
+    if (app) {
+      setNotes(app.userNotes || '');
+      setCustomTagsInput((app.customTags || []).join(', '));
+      setSelectedCategory(resolveAppCategory(app));
+      setIsSaved(false);
+    }
+  }, [app?.id, isOpen]);
+
+  if (!isOpen || !app) return null;
 
   const handleSaveNotes = () => {
     const tagsArray = customTagsInput
       .split(/[,，\s]+/)
       .map((t) => t.trim().replace(/^#/, ''))
       .filter(Boolean);
-    onUpdateAppNotes(app.id, notes, tagsArray);
+    onUpdateAppNotes(app.id, notes, tagsArray, selectedCategory);
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2000);
   };
@@ -77,10 +91,11 @@ export const AppDetailModal: React.FC<AppDetailModalProps> = ({
               {(app.name || 'A').slice(0, 2).toUpperCase()}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-semibold text-white text-base">{app.name}</h2>
+                <CategoryBadge category={selectedCategory} />
                 <span className="text-xs text-slate-400 font-mono">({app.installedVersion})</span>
-                {isBookmarkedOnly && (
+                {isBookmarkedOnly && selectedCategory === 'program' && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 flex items-center gap-1">
                     <Bookmark className="w-3 h-3" />
                     已收录
@@ -196,6 +211,32 @@ export const AppDetailModal: React.FC<AppDetailModalProps> = ({
               rows={3}
               className="w-full p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-500"
             />
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1.5">
+                资源分类 (切换后点击右上角“保存笔记”生效):
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {RESOURCE_CATEGORIES.map((cat) => {
+                  const active = selectedCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setSelectedCategory(cat.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-all ${
+                        active
+                          ? cat.activeTabClass + ' border-transparent'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                      }`}
+                    >
+                      <CategoryIcon category={cat.id} className="w-3.5 h-3.5" />
+                      <span>{cat.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div>
               <label className="block text-[11px] text-slate-400 mb-1">
